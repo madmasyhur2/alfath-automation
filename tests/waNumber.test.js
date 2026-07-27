@@ -18,6 +18,10 @@ test('WAHA JID with multi-device suffix', () => {
   assert.equal(normalizeWa('6281231372105:12@c.us'), '6281231372105');
 });
 
+test('colon suffix with no @ at all', () => {
+  assert.equal(normalizeWa('6281231372105:5'), '6281231372105');
+});
+
 test('bare number without leading 0', () => {
   assert.equal(normalizeWa('81231372105'), '6281231372105');
 });

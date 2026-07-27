@@ -62,3 +62,23 @@ test('toAbsensiBatch: exceptions override default, keterangan only when non-empt
     { santri_id: 12, status: 'hadir' },
   ]);
 });
+
+test('summarize: matches when exception santri_id is a numeric string', () => {
+  const exceptions = [
+    { santri_id: '11', status: 'sakit', keterangan: 'demam' },
+  ];
+  assert.deepEqual(summarize(roster, exceptions),
+    { hadir: 2, sakit: 1, izin: 0, alpha: 0, terlambat: 0 });
+});
+
+test('toAbsensiBatch: matches when exception santri_id is a numeric string', () => {
+  const exceptions = [
+    { santri_id: '11', status: 'sakit', keterangan: '' },
+  ];
+  const batch = toAbsensiBatch({ kelas_id: 3, tanggal: '2026-06-17', roster, exceptions });
+  assert.deepEqual(batch.items, [
+    { santri_id: 10, status: 'hadir' },
+    { santri_id: 11, status: 'sakit' },
+    { santri_id: 12, status: 'hadir' },
+  ]);
+});
