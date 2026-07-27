@@ -1,8 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  STATUS_BY_CODE, initStatus, applyStatus, setKeterangan, summarize, toAbsensiBatch,
-} = require('../src/logic/absen');
+const { summarize, toAbsensiBatch } = require('../src/logic/absen');
 
 const roster = [
   { idx: 1, santri_id: 10, nama: 'Adi' },
@@ -10,29 +8,54 @@ const roster = [
   { idx: 3, santri_id: 12, nama: 'Citra' },
 ];
 
-test('initStatus defaults everyone to hadir', () => {
-  assert.deepEqual(initStatus(roster), { 1: 'hadir', 2: 'hadir', 3: 'hadir' });
+test('summarize: no exceptions means everyone hadir', () => {
+  assert.deepEqual(summarize(roster, []),
+    { hadir: 3, sakit: 0, izin: 0, alpha: 0, terlambat: 0 });
 });
 
-test('applyStatus maps a code and rejects unknown', () => {
-  const s = applyStatus(initStatus(roster), 2, 'S');
-  assert.equal(s[2], 'sakit');
-  assert.throws(() => applyStatus(s, 2, 'X'));
+test('summarize: counts each exception status', () => {
+  const exceptions = [
+    { santri_id: 11, status: 'sakit', keterangan: 'demam' },
+  ];
+  assert.deepEqual(summarize(roster, exceptions),
+    { hadir: 2, sakit: 1, izin: 0, alpha: 0, terlambat: 0 });
 });
 
-test('summarize counts statuses and late (keterangan "Terlambat")', () => {
-  let s = applyStatus(initStatus(roster), 2, 'S');
-  const ket = setKeterangan({}, 1, 'Terlambat 10 Menit');
-  const sum = summarize(s, roster, ket);
-  assert.deepEqual(sum, { hadir: 2, sakit: 1, izin: 0, alpha: 0, terlambat: 1 });
+test('summarize: detects "Terlambat" keterangan on a hadir exception', () => {
+  const exceptions = [
+    { santri_id: 10, status: 'hadir', keterangan: 'Terlambat 10 Menit' },
+  ];
+  assert.deepEqual(summarize(roster, exceptions),
+    { hadir: 3, sakit: 0, izin: 0, alpha: 0, terlambat: 1 });
 });
 
-test('toAbsensiBatch emits all students with keterangan only where set', () => {
-  let s = applyStatus(initStatus(roster), 2, 'S');
-  const ket = setKeterangan({}, 1, 'Terlambat 10 Menit');
-  const batch = toAbsensiBatch({ kelas_id: 3, tanggal: '2026-06-17', roster, statusMap: s, ketMap: ket });
+test('summarize: mixed statuses', () => {
+  const exceptions = [
+    { santri_id: 10, status: 'hadir', keterangan: 'Terlambat 10 Menit' },
+    { santri_id: 11, status: 'sakit', keterangan: '' },
+    { santri_id: 12, status: 'alpha', keterangan: '' },
+  ];
+  assert.deepEqual(summarize(roster, exceptions),
+    { hadir: 1, sakit: 1, izin: 0, alpha: 1, terlambat: 1 });
+});
+
+test('toAbsensiBatch: students not in exceptions default to hadir, no keterangan field', () => {
+  const batch = toAbsensiBatch({ kelas_id: 3, tanggal: '2026-06-17', roster, exceptions: [] });
   assert.equal(batch.kelas_id, 3);
   assert.equal(batch.tanggal, '2026-06-17');
+  assert.deepEqual(batch.items, [
+    { santri_id: 10, status: 'hadir' },
+    { santri_id: 11, status: 'hadir' },
+    { santri_id: 12, status: 'hadir' },
+  ]);
+});
+
+test('toAbsensiBatch: exceptions override default, keterangan only when non-empty', () => {
+  const exceptions = [
+    { santri_id: 10, status: 'hadir', keterangan: 'Terlambat 10 Menit' },
+    { santri_id: 11, status: 'sakit', keterangan: '' },
+  ];
+  const batch = toAbsensiBatch({ kelas_id: 3, tanggal: '2026-06-17', roster, exceptions });
   assert.deepEqual(batch.items, [
     { santri_id: 10, status: 'hadir', keterangan: 'Terlambat 10 Menit' },
     { santri_id: 11, status: 'sakit' },
