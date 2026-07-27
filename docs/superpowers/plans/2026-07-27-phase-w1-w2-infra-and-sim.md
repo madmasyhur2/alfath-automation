@@ -915,18 +915,21 @@ ssh deploy@103.175.219.47 "mysqldump -u sim_user -p sim_madrasah > ~/backup-sebe
 Expected: file backup muncul dengan ukuran wajar (bukan 0 byte). **Jangan lanjut
 bila langkah ini gagal.**
 
-- [ ] **Step 3: Merge branch dan rilis kode**
+- [ ] **Step 3: Merge branch (tanpa deploy dulu)**
 
 ```bash
 cd "D:/Projects/sim-madrasah-alfath"
 git checkout main && git merge feat/whatsapp-identity && git push
-bash deploy/redeploy.sh
 ```
 
-- [ ] **Step 4: Jalankan migrasi di produksi**
+Sengaja **belum** menjalankan `redeploy.sh` di sini — lihat Step 4.
+`redeploy.sh` build **dari checkout lokal** dan restart service produksi;
+kalau dijalankan sebelum migrasi, backend baru langsung query kolom
+`whatsapp_number` yang belum ada di DB produksi → setiap request ke
+`/users` dan `/auth/bot-login` gagal `Unknown column` sejak detik restart.
+Migrasi harus lebih dulu.
 
-`deploy/redeploy.sh` **tidak** menjalankan migrasi secara otomatis — ini harus
-manual:
+- [ ] **Step 4: Jalankan migrasi di produksi**
 
 ```bash
 ssh deploy@103.175.219.47 "mysql -u sim_user -p sim_madrasah < /home/deploy/sim-madrasah/backend/migrations/012_whatsapp.sql"
@@ -940,13 +943,23 @@ ssh deploy@103.175.219.47 "mysql -u sim_user -p sim_madrasah -e \"SHOW COLUMNS F
 
 Expected: satu baris, `Key` = `UNI`.
 
-- [ ] **Step 6: Isi nomor WhatsApp guru lewat web SIM**
+- [ ] **Step 6: Baru sekarang build + restart**
+
+```bash
+cd "D:/Projects/sim-madrasah-alfath"
+bash deploy/redeploy.sh
+```
+
+Kolom sudah ada sejak Step 4-5, jadi binary baru tidak akan crash saat
+restart.
+
+- [ ] **Step 7: Isi nomor WhatsApp guru lewat web SIM**
 
 > **Langkah manual.** Buka `http://103.175.219.47` → Master → User. Isi nomor
 > WhatsApp tiap guru yang akan memakai bot. Pakai form web, bukan SQL langsung,
 > supaya normalisasi dari Task 6 ikut berjalan.
 
-- [ ] **Step 7: Verifikasi bot-login produksi**
+- [ ] **Step 8: Verifikasi bot-login produksi**
 
 ```bash
 curl -s -X POST http://103.175.219.47/api/v1/auth/bot-login -H "Content-Type: application/json" -d '{"bot_secret":"RAHASIA_PRODUKSI","whatsapp_number":"NOMOR_GURU_UJI"}'
@@ -954,7 +967,7 @@ curl -s -X POST http://103.175.219.47/api/v1/auth/bot-login -H "Content-Type: ap
 
 Expected: JSON berisi `token` dan `user` dengan nama guru yang benar.
 
-- [ ] **Step 8: Verifikasi tidak ada regresi**
+- [ ] **Step 9: Verifikasi tidak ada regresi**
 
 > **Langkah manual.** Buka web SIM, masuk sebagai admin, buka halaman Master →
 > User (kolom WhatsApp tampil), lalu buka satu halaman absensi dan satu halaman
@@ -962,6 +975,15 @@ Expected: JSON berisi `token` dan `user` dengan nama guru yang benar.
 
 Perubahan di fase ini tidak menyentuh absensi maupun nilai, jadi ini sekadar
 jaring pengaman terhadap kegagalan build frontend.
+
+- [ ] **Step 10: Catat bahwa bot Telegram produksi sekarang berhenti berfungsi**
+
+Keputusan pemilik (2026-07-27): deploy sekarang, terima downtime bot Telegram
+sampai W4-W5 (bot WhatsApp) selesai — `bot-login` di branch ini tidak lagi
+menerima `telegram_user_id`. Ini bukan bug untuk diperbaiki di sini; catat
+saja di ledger/README bahwa guru tidak bisa pakai bot Telegram terhitung dari
+rilis ini, supaya tidak ada yang bingung melapor "bot rusak" saat W3-W5
+sedang dikerjakan.
 
 ---
 
