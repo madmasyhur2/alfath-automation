@@ -1,0 +1,95 @@
+{
+  "name": "AlFath WA — Echo (W1)",
+  "active": true,
+  "nodes": [
+    {
+      "id": "webhook1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alfath-wa",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "normalize1",
+      "name": "Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalisasi event WAHA → bentuk seragam yang dipakai seluruh bot.\n// Membuang event yang bukan pesan guru. Tanpa filter ini bot membalas\n// pesannya sendiri dan membentuk loop tak berujung.\nconst out = [];\n\nfor (const item of $input.all()) {\n  const body = item.json.body ?? item.json;\n\n  if (body.event !== 'message') continue;\n\n  const p = body.payload || {};\n  if (p.fromMe === true) continue;\n\n  const from = String(p.from || '');\n  if (from.endsWith('@g.us')) continue;   // pesan grup — bot hanya melayani chat pribadi\n\n  // 6281231372105@c.us → 6281231372105\n  const wa = from.split('@')[0].replace(/\\D/g, '');\n  if (!wa) continue;\n\n  out.push({\n    json: {\n      wa,\n      chatId: from,\n      text: String(p.body || '').trim(),\n      messageId: String(p.id || ''),\n    },\n  });\n}\n\nreturn out;\n"
+      }
+    },
+    {
+      "id": "sendecho1",
+      "name": "Send Echo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ $env.WAHA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: 'default', chatId: $json.chatId, text: 'echo: ' + $json.text }) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize": {
+      "main": [
+        [
+          {
+            "node": "Send Echo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  }
+}
