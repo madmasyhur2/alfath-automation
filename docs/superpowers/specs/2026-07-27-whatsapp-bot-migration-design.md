@@ -44,7 +44,7 @@ Konsekuensinya model interaksi kembali **berbasis teks**, mendekati versi pertam
 | Jenis akses | **Self-host unofficial** | Tanpa Meta Business Account, tanpa nomor khusus terverifikasi, tanpa approval template |
 | Gateway | **WAHA** (Docker, lokal) | REST + webhook, dokumentasi n8n paling matang, Core gratis cukup untuk teks |
 | Model interaksi | **Teks satu pesan** | 2 pesan selesai untuk absensi 30 santri; menghidupkan kembali parser yang sudah teruji |
-| Identitas | `users.whatsapp_number` menggantikan `users.telegram_user_id` | Telegram dipensiunkan seluruhnya |
+| Identitas | `users.whatsapp_number` menggantikan `users.telegram_user_id`, ditambahkan lebih dulu dan kolom lama dihapus belakangan | Telegram dipensiunkan seluruhnya, tapi SIM adalah produksi — lihat §4.1 |
 | Penanda terlambat | `<no> T <menit>` → status `hadir` + keterangan `"Terlambat <n> Menit"` | Konsisten dengan PRD §6.3; "Terlambat" bukan status di SIM |
 | State percakapan | n8n static data, key = nomor WhatsApp, TTL 30 menit | Sama seperti keputusan v2; tidak perlu tabel baru |
 
@@ -57,19 +57,22 @@ WhatsApp (nomor bot)
     │  ▲
     │  │  event "message"                POST /api/sendText
     ▼  │
-  WAHA  (Docker lokal, sesi via QR)
+  WAHA  (Docker, service `waha` di stack n8n-local)
     │  ▲
-    ▼  │  webhook  →  http://host.docker.internal:5678/webhook/alfath-wa
-  n8n  (lokal, host)
+    ▼  │  webhook  →  http://n8n:5678/webhook/alfath-wa
+  n8n  (Docker, service `n8n`, terekspos ke host di :5678)
     │      Webhook → Normalize → BotLogin → Guard → Router → State → HTTP Request
     │  ▲
     ▼  │  Authorization: Bearer <jwt>
-  SIM Go API  /api/v1  →  MySQL
+  SIM Go API  /api/v1  →  MySQL  (VPS 103.175.219.47)
 ```
 
-**Catatan jaringan.** n8n berjalan di host (bukan container), WAHA di Docker
-Desktop. WAHA memanggil n8n lewat `host.docker.internal`, bukan `localhost` —
-`localhost` di dalam container menunjuk container itu sendiri.
+**Catatan jaringan.** n8n berjalan sebagai container (`n8n-local-n8n-1`) dari
+compose di `D:\Projects\n8n-local`, network `n8n-local_default`. WAHA ditambahkan
+sebagai service di compose yang sama, sehingga keduanya saling memanggil lewat
+**nama service** (`http://n8n:5678`, `http://waha:3000`) — bukan `localhost` (yang
+di dalam container menunjuk container itu sendiri) dan bukan `host.docker.internal`
+(tidak perlu, karena keduanya satu network).
 
 ### 3.1 Pemetaan node v2 → v3
 
@@ -103,12 +106,25 @@ sendiri dan membentuk loop tak berujung:
 
 ### 4.1 Perubahan di SIM
 
+Migrasi SIM sudah sampai `011_santri_kelas.sql` (dengan tabrakan nomor: ada
+`009_catatan_tugas.sql` **dan** `009_guru.sql`), jadi nomor berikutnya adalah `012`.
+
 ```sql
--- 009_whatsapp.sql
+-- 012_whatsapp.sql
 USE sim_madrasah;
 ALTER TABLE users ADD COLUMN whatsapp_number VARCHAR(20) NULL UNIQUE AFTER role;
-ALTER TABLE users DROP COLUMN telegram_user_id;
 ```
+
+**Kolom `telegram_user_id` sengaja belum dihapus di sini.** SIM di
+`103.175.219.47` adalah **produksi berisi data santri nyata**, dan migrasi
+dijalankan manual (`deploy/redeploy.sh` menyatakan migrasi tidak otomatis).
+Menghapus kolom identitas pada W2 — saat bot WhatsApp baru selesai di W4 —
+menciptakan jendela waktu tanpa bot yang berfungsi **dan** tanpa jalan pulang
+untuk data identitas. Karena itu polanya *expand-then-contract*:
+
+- **W2:** tambah `whatsapp_number` (kolom lama dibiarkan, tidak dipakai).
+- **Setelah W5 terbukti jalan:** migrasi terpisah `013_drop_telegram.sql`
+  menghapus `telegram_user_id`.
 
 - `POST /api/v1/auth/bot-login` — body berubah menjadi
   `{ "bot_secret": "<rahasia>", "whatsapp_number": "6281234567890" }`.
@@ -310,11 +326,12 @@ Dihapus, bukan disimpan sebagai kode mati. Riwayat git sudah menyimpannya.
 
 | Fase | Isi | Verifikasi |
 |---|---|---|
-| **W1 — Infra** | WAHA di Docker, sesi via QR, webhook ke n8n, workflow echo | Kirim "halo" ke nomor bot → bot membalas |
-| **W2 — SIM** | Migrasi `009_whatsapp.sql`, `bot-login` menerima `whatsapp_number`, field di form user web | `curl` `bot-login` dengan nomor guru → dapat JWT |
+| **W1 — Infra** | WAHA sebagai service di compose `n8n-local`, sesi via QR, workflow echo | Kirim "halo" ke nomor bot → bot membalas |
+| **W2 — SIM** | Migrasi `012_whatsapp.sql`, `normalizeWa` di Go, `bot-login` menerima `whatsapp_number`, field di form user web | `curl` `bot-login` dengan nomor guru → dapat JWT |
 | **W3 — Logika** | Modul baru + perubahan parser, hapus modul Telegram | `npm test` hijau |
 | **W4 — Bot inti** | Webhook, guard identitas, router, `/menu`, `/daftar`, `/absen`, `/batal` | Absensi satu kelas nyata tersimpan & tampil benar di web SIM |
 | **W5 — Nilai** | `/nilai` Tugas/UTS/UAS | Nilai tersimpan, rata-rata Tugas benar di web SIM |
+| **W6 — Bersih-bersih** | `013_drop_telegram.sql`, buang sisa field Telegram di API & web | `npm test` + web SIM masih normal |
 
 W1 dan W2 tidak saling bergantung dan bisa dikerjakan paralel. W4 bergantung pada
 W1, W2, dan W3.
